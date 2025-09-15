@@ -163,13 +163,13 @@ def qrcoder(
                         buffer = f.read()
                 except Exception as e:
                     Log.warning("", exc_info=e)
-            img = list(qr_img(buffer))  # type: ignore
+            img = list(gen_qrcode(buffer))  # type: ignore
 
             if output == "image":
                 window.draw(*img)
                 yield img
             elif output == "ascii":
-                ascii_texts = list(qr_ascii(*img))
+                ascii_texts = list(gen_qr_ascii(*img))
                 if sync_clipboard:
                     copy("".join(ascii_texts))
                 yield ascii_texts
@@ -184,9 +184,9 @@ def qrcoder(
 def read_qrcode(img: Image.Image):
     texts: list[str] = []
     only_str = True
-    barcodes = pyzbar.decode(img)
-    for i, barcode in enumerate(barcodes):
-        # (x, y, w, h) = barcode.rect
+    qrs = pyzbar.decode(img)
+    qrs.sort(key=from_top_left)
+    for i, barcode in enumerate(qrs):
         try:
             text = str(barcode.data.decode("utf-8"))
             only_str = not is_bin(text)
@@ -201,14 +201,15 @@ def read_qrcode(img: Image.Image):
 
     del texts
     datas: list[bytes] = []
-    _barcodes: list[deqr.QRCode] = DECODER.decode(img, byte_charset=None)
-    for i, barcode in enumerate(_barcodes):
+    _qrs: list[deqr.QRCode] = DECODER.decode(img, byte_charset=None)
+    _qrs.sort(key=from_top_left)
+    for i, barcode in enumerate(_qrs):
         data = [entry.data for entry in barcode.data_entries]
         datas.extend(data)
-        Log.debug(f"{i} {barcode=}")
+        Log.debug(f"{i} {barcode.corners=}")
     data = b"".join([d for d in datas if isinstance(d, bytes)])
     if Log.level == logging.DEBUG:
-        Log.debug(f"{len(data)=} {md5(data).hexdigest()=} {len(_barcodes)=}")
+        Log.debug(f"{len(data)=} {md5(data).hexdigest()=} {len(_qrs)=}")
     return data
 
 
@@ -224,7 +225,19 @@ def is_bin(text: str, bigger_than=0.2):
     return IS_BIN
 
 
-def qr_img(data: str | bytes):
+def from_top_left(qr, bigger_then_newline=100):
+    """sort → ↓, not very universal."""
+    if hasattr(qr, "rect"):
+        x, y, w, h = qr.rect
+    elif isinstance(qr, deqr.QRCode):
+        tl, tr, bl, br = qr.corners
+        x, y = tl
+    else:
+        raise ValueError(f"{locals()=}")
+    return y, x
+
+
+def gen_qrcode(data: str | bytes):
     """auto split text to multi images if exceed qrcode maximum size"""
     Log.info(f"🎛 gen qrcode img for data={elipse(data)}")
     if Log.level == logging.DEBUG and isinstance(data, bytes):
@@ -236,7 +249,7 @@ def qr_img(data: str | bytes):
         yield img
 
 
-def qr_ascii(*qr_img: Image.Image):
+def gen_qr_ascii(*qr_img: Image.Image):
     for img in qr_img:
         qr_text = TTY.consoleify(qr_img=img, resize_factor=1)
         Log.info(f"\n{qr_text}\n")
